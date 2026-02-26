@@ -1,0 +1,1212 @@
+---
+title: "StatisticsII_Tommaso_Accornero"
+format:
+  html:
+    toc: true
+---
+
+# Libraries and set.seed()
+
+```{r}
+set.seed(123)
+library(tidyverse)
+library(DataExplorer)
+library(ggplot2)
+library(caret)
+library(glmnet)
+library(mctest)
+library(car)
+library(pROC)
+```
+
+# 1 — Exploratory Data Analysis (EDA)
+
+## 1.1 Load and Inspect Data
+
+```{r}
+ikea <- read_csv(file = "ikea_data.csv")
+```
+
+```{r}
+str(ikea)
+```
+
+We have 13 columns and 3694 rows. From this we can notice right away how old_price is a character variable and not a numerical one. Because it is either "No old price" or the value of the old price so when it was added on the database, due to this descrepancy between numbers and words, it got pushed into a character variable. Therefore, we will have to turn it into a numeric variable in case we want to use it for our analysis.
+
+We will call it is_discounted. It will be a dummy variable with 0 if the price stayed the same and 1 if it changed.
+
+```{r}
+ikea <- ikea |> 
+  mutate(is_discounted = if_else(old_price == "No old price", 0, 1))
+```
+
+```{r}
+plot_intro(ikea)
+```
+
+Here we can see instead how we have no missing columns and no missing observations, making plot_missing useless and therefore it will not be utilized in this EDA. We can also see how 62% of our columns are discrete variable columns and 38% are continous variable columns.
+
+```{r}
+head(ikea)
+```
+
+```{r}
+summary(ikea)
+```
+
+From summary we can see that price has quite a wide distriubution (from SR 3.0 to SR 9585.0) with a Mean of SR 1078.2 and a Median of SR 544.7, telling us that price data distribution is positively skewed. In addition, we can see how most of the items are indeed sellable online with only 28 not allowed out of 3694 items.
+
+```{r}
+ikea |>
+  distinct(category) 
+```
+
+This shows us that there are 17 different categories, this could be quite interesting for price prediction.
+
+```{r}
+ikea |> 
+  distinct(designer) |> 
+  count()
+```
+
+```{r}
+# Top 10 most common designers
+ikea |> 
+  count(designer, sort = TRUE) |> 
+  head(10)
+```
+
+There are many unique designers in the dataset. The most common is of course the in-house design team (IKEA of Sweden), followed by other individual designers. This high discrepancy between them means that if we want to use this variable in our model we will have to consider how to handle it and perhaps push all the rare designers into an "Other" category.
+
+## 1.2 Univariate Analysis
+
+### Numeric Variables
+
+```{r}
+plot_histogram(ikea)
+```
+
+```{r}
+plot_density(ikea)
+```
+
+Here we can see how all of the distributions are not normal distributions. They all showcase strong right skewness, with most IKEA items having smaller dimensions, while a few larger ones are the causes of these long right tails. Price shows extreme skeweness, suggesting that most items are most likely budget friendly with some outliers having high prices. Item_id is the only one having a different one from the rest and it looks quite uniform because it is indeed a numerical id that is given in a sequential order.
+
+### Categorical Variables
+
+```{r}
+plot_bar(ikea)
+```
+
+As aforementioned, we see that most items are sellable online and we see that around 40% of the items are available with "other_colors" most likely different from white, black and grey. In addition we can see the distribution of each category of item with Tables & desks taking the cake as the most popular listed item. We can also see that the majority of the items have not changed price by looking at is_discounted.
+
+```{r}
+plot_qq(ikea)
+```
+
+The Q-Q plots tell us and confirm to us what we have already seen in previous analysis. All the dimensional variables (depth, height, width) and price have a substantial deviation from normality with long right end tails, telling us about the presence of outliers. Item_id is different for the reasons we have already explained.
+
+Overall, this tells us that transformations might be necessary before we apply parametric statistical methods that assume normality.
+
+For example:
+
+```{r}
+# Since price is heavily skewed, let's examine if log transformation helps
+# no log
+hist(ikea$price, main = "Original Price Distribution", xlab = "Price")
+
+# post transformation
+hist(log(ikea$price), main = "Log-Transformed Price", xlab = "Log(Price)")
+```
+
+The log transformation improves the normality of the price distribution. As we saw before, the previous distribution is very right-skewed with a long right end tail. This does not happen with the log-transformed version. Here it appears much more symmetric and closer to a normal distribution. This suggests we should maybe consider using log(price) as our target variable in the regression model, which would also help with heteroscedasticity issues.
+
+### Scatterplots: Price vs Dimensions
+
+```{r}
+# Scatterplot with all other continuous features
+plot_scatterplot(split_columns(ikea)$continuous, by = "price")
+```
+
+The scatterplots shows a weak positive association between furniture dimensions and price. Most of the products are concentrated at smaller sizes and lower prices, with considerable scatter telling us that dimensions alone poorly predict price. There are expensive outliers at all the dimesions, this tells us that other factors play a more important role in price than just dimensions. Such factors could be materials, design and category for example.
+
+## 1.3 Bivariate Analysis
+
+### Price by Category
+
+```{r}
+# Ikea color palette
+ggplot(ikea, aes(x = reorder(category, price, FUN = median), y = price)) +
+  geom_boxplot(fill = "#FBDA0C", outlier.color = "#0057AD", outlier.alpha = 0.5) +
+  coord_flip() +
+  labs(title = "Price by Category",
+       x = "Category",
+       y = "Price") +
+  theme_minimal()
+```
+
+The boxplot plots start telling us a story that we could not see before. There is a substantial price fluctuation across all the different categories. The pieces of furniture with the highest median are also the ones that are most tipically larger / more complex pieces of furniture. While the smaller ones are the ones with a lower median price. Most categories show right-skewed price distributions with several high-price outliers, particularly visible in Beds, Sofas & armchairs, and Wardrobes. This tell us that category will be most likely an important predictor in our regression model.
+
+What about after a log transformation? How would the boxplots look?
+
+```{r}
+ggplot(ikea, aes(x = reorder(category, price, FUN = median), y = log(price))) +
+  geom_boxplot(fill = "#FBDA0C", outlier.color = "#0057AD", outlier.alpha = 0.5) +
+  coord_flip() +
+  labs(title = "Price by Category",
+       x = "Category",
+       y = "Price") +
+  theme_minimal()
+```
+
+With log-transformed price we are able to make the distribution of each category way more symmetric and to actually compare them. The ranking, matter of fact, remains the same but we can now see the distribution and the spread in a clearer way. The outliers are also less extreme and suggesting that log transformation is indeed probably more likely for our regression analysis.
+
+### Correlation Analysis
+
+```{r}
+ikea |> 
+  select(where(is.numeric)) |> 
+  plot_correlation()
+```
+
+The correlation matrix shows us a weak positive correlation between the variables depth, height, width. Price also shows a range of positive correlations with all the three dimensions: the weakest is with height at 0.36 and the highest is with width at 0.7. This is not the strongest correlation and it confirms our earlier observation that size alone cannot predict price. However ther is no concern about multicollinearity among predictors as there is no correlation > 0.7, which is pretty good news for our regression model as it will likely not have issues with variance inflation. The is_discounted variable shows very weak correlations with all the other numeric variables, suggesting that discounts are not strongly related to product dimensions or price level.
+
+## 1.4 Classification Target Analysis
+
+Here we will explore our target variable for when we will build a classification model to predict whether a product will be discounted.
+
+### Count
+
+```{r}
+# Discount distribution
+ggplot(ikea, aes(x = factor(is_discounted, labels = c("Not Discounted", "Discounted")))) +
+  geom_bar(fill = c("#0057AD", "#FBDA0C"), color = "black") +
+  geom_text(stat = "count", aes(label = ..count..), vjust = -0.5) +
+  labs(title = "Discounted vs Non-Discounted Products",
+       x = "Discount Status",
+       y = "Count") +
+  theme_minimal()
+```
+
+This shows us that most of the products are not discounted. Matter of fact only 17.7% are discounted. This imbalance is really important to consider when we will evaluate our accuracy for our classification model. It basically means that a model that always predicts "not discounted" would achieve 82.3% accuracy. We need to pay extra attention to metrics such as sensitivity, specificity, AUC-ROC, etc. They will provide us a more complete picture of our model performance.
+
+### Discount Rates by Category
+
+Which categories get discounted more often?
+
+```{r}
+discount_by_category <- ikea |> 
+  group_by(category) |> 
+  summarise(
+    n_products = n(),
+    n_discounted = sum(is_discounted),
+    pct_discounted = round(mean(is_discounted) * 100, 1)
+  ) |> 
+  arrange(desc(pct_discounted))
+
+discount_by_category
+```
+
+We can see here that the category that gets more discounted (not even with a high percentage at 42.4%) is Chests of drawers & drawer units which is our 7th category per price, meaning that price alone is probably not the best predictor for whether or not a product gets discounted. In addition, we see that discount rates vary substantially across categories with Nursery furniture only having 2.1% of their product discounted. This variation confirms that category will be an important feature for our classification model predicting discounts.
+
+### Price Comparison: Discounted vs Non-Discounted
+
+```{r}
+# Summary statistics by discount status
+ikea |> 
+  group_by(is_discounted) |> 
+  summarise(
+    n = n(),
+    mean_price = round(mean(price), 2),
+    median_price = median(price),
+    min_price = min(price),
+    max_price = max(price)
+  )
+```
+
+Discounted products tend to have higher prices than non-discounted products. We can see that since both the mean and the median are higher for discounted products. This make sense from a business POV since it makes sense to offer discounts on products with a higher starting price and not to offer it to products with lower prices where the margins are already quite thin. This suggests us that even if it might not be the sole predictor it can definitely be a useful one for our classification model.
+
+## 1.5 EDA Summary and Key Insights
+
+**For regression:**
+
+1.  Being price heavily right-skewed a log transformation is recommended
+2.  Category is likely the strongest predictor (large price variation across categories)
+3.  Dimensions (depth, height, width) show a (weak to moderate) positive correlations with price
+4.  Designer might add predictive value but needs preprocessing due to the discrepancy between their numbers
+5.  No severe multicollinearity issues among predictors
+
+**For classification:**
+
+1.  Imbalance: around 82.3% not discounted vs around 17.7% discounted
+2.  Discount rates change drastically by category
+3.  Higher-priced items tend to be discounted more often
+4.  The use of appropriate metrics (AUC, sensitivity/specificity) will be crucial
+
+**Data Preprocessing Needs:**
+
+1.  Remove non-predictive columns (item_id, name, link, short_description, old_price)
+2.  Handle categorical variables (category, designer, sellable_online, other_colors)
+3.  Feature engineering (volume = depth × height × width and old_price as a dummy)
+4.  Scale numeric variables for regularization methods
+5.  Consider log transformation for price in regression
+
+# 2. — Data Preparation
+
+## 2.1: Remove Non-Predictive Columns
+
+There are some columns that will not be useful for our models such as:
+
+item_id — identifier only name — just text link — not useful short_description — free text, could eventually be useful with text scraping old_price — already extracted into is_discounted
+
+```{r}
+ikea_clean <- ikea |> 
+  select(-c(item_id, name, link, short_description, old_price))
+```
+
+```{r}
+# what we have left
+colnames(ikea_clean)
+```
+
+## 2.2 Handle the Designer Variable
+
+### The decision
+
+We have decided to code the designer variable as a dummy with 1 for products designed in house by IKEA of Sweden and 0 for all the other designers. However, when in point 1.1 when we loaded and inspected the data for the most common designers, it is possible to notice that many present the name of IKEA of Sweden / "other designer", therefore we need to code these too as IKEA of Sweden and not send it to "other designer"
+
+```{r}
+# all the distinct IKEA of Sweden
+ikea_clean |> 
+  filter(str_detect(designer, "IKEA of Sweden"), designer != "IKEA of Sweden") |> 
+  distinct(designer)
+```
+
+There are 124 different entries, therefore it is not a minor number, this tells us that we probably should code it as 1.
+
+```{r}
+ikea_clean |> 
+  mutate(contains_ikea = str_detect(designer, "IKEA of Sweden")) |> 
+  count(contains_ikea)
+```
+
+Matter of fact there are 1502 designers containing IKEA of Sweden
+
+### Coding the variable
+
+```{r}
+ikea_clean <- ikea_clean |> 
+  mutate(is_ikea_designer = if_else(str_detect(designer, "IKEA of Sweden"), 1, 0))
+```
+
+This captures the potential price or discount difference between in-house and external designs while avoiding the complexity of 300+ unique designer names.
+
+and that is why we need to drop it:
+
+```{r}
+ikea_clean <- ikea_clean |> 
+  select(-designer)
+```
+
+## 2.3 Feature Engineering
+
+### Create Volume
+
+```{r}
+ikea_clean <- ikea_clean |> 
+  mutate(volume = height * depth * width)
+```
+
+```{r}
+# Check the new variable
+summary(ikea_clean$volume)
+```
+
+```{r}
+# Visualize volume distribution
+hist(ikea_clean$volume, main = "Volume Distribution", xlab = "Volume")
+```
+
+Volume is also heavily right-skewed. It has a very similar shape to price. This makes sense as most furniture pieces are quite small, with a few very large items.
+
+### Create Log-Transformed Price
+
+```{r}
+ikea_clean <- ikea_clean |> 
+  mutate(log_price = log(price))
+```
+
+```{r}
+# Verify and compare the transformation
+summary(ikea_clean$price)
+summary(ikea_clean$log_price)
+```
+
+### Handle Binary Variables
+
+```{r}
+# Convert sellable_online from TRUE/FALSE to 1/0
+ikea_clean <- ikea_clean |> 
+  mutate(sellable_online = if_else(sellable_online == TRUE, 1, 0))
+
+# Convert other_colors from Yes/No to 1/0
+ikea_clean <- ikea_clean |> 
+  mutate(other_colors = if_else(other_colors == "Yes", 1, 0))
+```
+
+```{r}
+# Verify conversions
+table(ikea_clean$sellable_online)
+table(ikea_clean$other_colors)
+```
+
+### Convert Category to Factor
+
+```{r}
+# Ensure category is a factor for proper dummy encoding in models
+ikea_clean <- ikea_clean |> 
+  mutate(category = as.factor(category))
+```
+
+```{r}
+# Check levels
+levels(ikea_clean$category)
+```
+
+## 2.4 Prepare Datasets for Regression and Classification
+
+```{r}
+# Check our cleaned dataset
+str(ikea_clean)
+```
+
+### Dataset for REGRESSION
+
+We Remove is_discounted because it would be target leakage and price since we will be using log_price instead.
+
+```{r}
+ikea_regression <- ikea_clean |> 
+  select(-is_discounted, -price)
+
+colnames(ikea_regression)
+```
+
+### Dataset for CLASSIFICATION
+
+We remove log_price since it is derived from price and we want to keep price as a predictor. In addition, we convert is_discounted to factor with proper labels so it is easier to interpret and so caret can properly work
+
+```{r}
+ikea_classification <- ikea_clean |> 
+  select(-log_price) |> 
+  mutate(is_discounted = factor(is_discounted, 
+                                 levels = c(0, 1), 
+                                 labels = c("No", "Yes")))
+
+colnames(ikea_classification)
+```
+
+```{r}
+# Verify the factor conversion for classification target
+class(ikea_classification$is_discounted)
+levels(ikea_classification$is_discounted)
+table(ikea_classification$is_discounted)
+```
+
+## 2.5 Train/Test Split
+
+### Regression Split
+
+```{r}
+# Stratified split for regression (stratify on log_price)
+train_index_reg <- createDataPartition(ikea_regression$log_price, 
+                                        p = 0.8, 
+                                        list = FALSE)
+
+train_regression <- ikea_regression[train_index_reg, ]
+test_regression <- ikea_regression[-train_index_reg, ]
+```
+
+```{r}
+# Verify similar distributions in train and test
+summary(train_regression$log_price)
+summary(test_regression$log_price)
+```
+
+### Classification Split
+
+```{r}
+# Stratified split for classification (stratify on is_discounted)
+train_index_class <- createDataPartition(ikea_classification$is_discounted, 
+                                          p = 0.8, 
+                                          list = FALSE)
+
+train_classification <- ikea_classification[train_index_class, ]
+test_classification <- ikea_classification[-train_index_class, ]
+```
+
+```{r}
+# Verify class balance is preserved in both sets
+prop.table(table(train_classification$is_discounted))
+prop.table(table(test_classification$is_discounted))
+```
+
+Both of the splits actually mantain a similar distribution to the original data. For classification it is actually quite extraordinary as the stratified split ensures that both training and test sets have approximately the same proportion of discounted vs non-discounted products (17.7% vs 82.3%).
+
+## 2.6 Data Preparation Summary
+
+**Summary of Data Preparation:**
+
+1.  Removed non-predictive columns
+2.  Simplified designer
+3.  Created volume and log_price
+4.  Converted binary variables
+5.  Created two datasets: regression dataset with 8 predictors and classification dataset with also 9 predictors
+6.  Train/test split: 80/20 stratified split for both tasks
+
+**About scaling**: we will apply scaling with caret, using the train() function. This is so that scaling is only "taught" to the training data and to prevent any sort of data leakage.
+
+# 3. — Model 1: Predicting Price
+
+## 3.1 Setup
+
+```{r}
+# Verification of our regression dataset
+colnames(train_regression)
+str(train_regression)
+```
+
+Our target variable is log_price and our predictors are: category (dummies), depth, height, width, volume, sellable_online, other_colors, and is_ikea_designer.
+
+## 3.2 Cross-Validation Setup
+
+```{r}
+# 10-fold cross-validation setup
+ctrl_reg <- trainControl(
+  method = "cv",
+  number = 10
+)
+```
+
+We adopted a 10-fold cross validation in order to have realiable estimates of how well our model can perform. This basically splits the training data into 10 parts, trains 9 of them and then validates on 1, and at the same time rotates through all the possible combinations
+
+## 3.3 Define Lambda Grid for Regularization
+
+```{r}
+# Grid of lambda values to search over
+lambda_grid <- 10^seq(-3, 3, length = 100)
+```
+
+## 3.4 Train Models
+
+### Model 1: Linear Regression (Baseline)
+
+```{r}
+model_lm <- train(
+  log_price ~ .,
+  data = train_regression,
+  method = "lm",
+  trControl = ctrl_reg,
+  preProcess = c("center", "scale")
+)
+```
+
+```{r}
+# View coefficients
+summary(model_lm$finalModel)
+```
+
+Our baseline linear regression shows an R-squared of 75.55% and an adjusted R-squared of 75.36% meaning that we are not overfitting with too many variables. We have a F-statistic p-value \< 0.00000000000000022 meaning that the model is highly significant. In addition we have a slightly high 0.74 residual error meaning that our predictions are typically off by a factor of 2x in either direction (exp(0.74) \~ 2.1). While this is certainly not perfect, it is reasonable for prices regarding furniture with limited features. About coefficient interpretation we will do it later on the Lasso model, which will perform automatic feature selection and provide us with a better insight into which predictors are actually the most important.
+
+### Model 2: Ridge Regression (α = 0)
+
+```{r}
+model_ridge <- train(
+  log_price ~ .,
+  data = train_regression,
+  method = "glmnet",
+  trControl = ctrl_reg,
+  preProcess = c("center", "scale"),
+  tuneGrid = expand.grid(alpha = 0, lambda = lambda_grid)
+)
+
+model_ridge
+```
+
+```{r}
+# Best lambda for Ridge
+model_ridge$bestTune
+```
+
+```{r}
+# Plot RMSE vs Lambda
+plot(model_ridge, xTrans = log)
+```
+
+The Ridge regression plot shows us that RMSE remains stable at around 0.75 for very small lambda values before increasing sharply when log(λ) exceeds 0. This tells us that minimal regularization is needed for this dataset and excessive shrinkage may lead to underfitting
+
+```{r}
+# Ridge coefficients at best lambda
+ridge_coef <- coef(model_ridge$finalModel, s = model_ridge$bestTune$lambda)
+ridge_coef
+```
+
+### Model 3: Lasso Regression (α = 1)
+
+```{r}
+model_lasso <- train(
+  log_price ~ .,
+  data = train_regression,
+  method = "glmnet",
+  trControl = ctrl_reg,
+  preProcess = c("center", "scale"),
+  tuneGrid = expand.grid(alpha = 1, lambda = lambda_grid)
+)
+
+model_lasso
+```
+
+```{r}
+# Best lambda for Lasso
+model_lasso$bestTune
+```
+
+```{r}
+# Plot RMSE vs Lambda
+plot(model_lasso, xTrans = log)
+```
+
+The Lasso plot shows us a very similar pattern to the Ridge one. RMSE is plateauing at around 1.5 for large lambda values. This is the point where all coefficients are shrunk to zero and the model predicts only the mean. The optimal lambda is very small log(λ) \~ -6). This tells us that Lasso retains most variables.
+
+```{r}
+# Lasso coefficients at best lambda
+lasso_coef <- coef(model_lasso$finalModel, s = model_lasso$bestTune$lambda)
+lasso_coef
+```
+
+Lasso carried out feature selection and it set the coefficient for categoryChairs to zero while actually keeping all the other 23 predictors. The strongest predictors are all the dimensional variables. In order of strenght we have width (+0.98), height (+0.76), and depth (+0.71). However, we have something interesting happening with Volume: it has a negative coefficient (-0.73). That is why it acts as a correction term since it is actually derived from the individual dimensions. Among categories, Bookcases & shelving units (-0.26) and TV & media furniture (-0.14) are definitely cheaper than the reference category (Bar furniture), while Tables & desks (+0.09) are suggesting higher prices. The is_ikea_designer coefficient (-0.03) suggests that IKEA in-house designs are slightly cheaper than external designer products. The weak but non-zero coefficient for other_colors (+0.03) confirms its limited predictive value.
+
+```{r}
+# Extract non-zero Lasso coefficients
+lasso_coef_df <- as.data.frame(as.matrix(lasso_coef))
+lasso_coef_df$variable <- rownames(lasso_coef_df)
+colnames(lasso_coef_df)[1] <- "coefficient"
+
+# Non-zero coefficients (selected features)
+lasso_coef_df |> 
+  filter(coefficient != 0) |> 
+  arrange(desc(abs(coefficient)))
+```
+
+### Model 4: Elastic Net (α optimized)
+
+```{r}
+model_elastic <- train(
+  log_price ~ .,
+  data = train_regression,
+  method = "glmnet",
+  trControl = ctrl_reg,
+  preProcess = c("center", "scale"),
+  tuneLength = 10  # Let caret search for best alpha and lambda
+)
+
+model_elastic
+```
+
+```{r}
+# Best parameters for Elastic Net
+model_elastic$bestTune
+```
+
+```{r}
+# Plot results
+plot(model_elastic)
+```
+
+The Elastic-Net plot shows us that the best performance occurs with low alpha values and small lambda within its search space. We could see this with Ridge as well. It is suggesting that shrinking all coefficients is better and less aggressive than drastic feature selection for this specific dataset. However, the final comparison in section 3.5 and 3.6 will tell us in the end which one of the 4 approaches work best for this data.
+
+## 3.5 Compare Models (Cross-Validation Results)
+
+```{r}
+# Collect all models
+models_reg <- list(
+  LinearRegression = model_lm,
+  Ridge = model_ridge,
+  Lasso = model_lasso,
+  ElasticNet = model_elastic
+)
+
+# Compare using resamples
+resamples_reg <- resamples(models_reg)
+summary(resamples_reg)
+```
+
+Actually, the CV results show us that all four models are achieving more or less a similar performance with RMSE at around 0.75 (only slightly different one is Ridge at \~0.77) and with R-squared also around 75% (Ridge \~74%). The quite minimal differences suggest that regularization provides only a marginal improvement for this dataset.
+
+```{r}
+# Visual comparison
+bwplot(resamples_reg, metric = "RMSE")
+```
+
+```{r}
+bwplot(resamples_reg, metric = "Rsquared")
+```
+
+Based on the cross-validation results, we can see which model performs best on average and which has the most consistent performance (lower variance across folds).
+
+### VIF check
+
+Since Volume as we discussed above is derived from the dimensions, we thought about running a VIF check to make sure that we do not have a huge issue of multicollinearity
+
+```{r}
+vif(model_lm$finalModel)
+```
+
+Our VIF analysis tells us that we have moderate to high multicollinearity among some of our predictors. Some categories like Tables & desks, Bookcases, and Sofas & armchairs all show VIF values above 10, which is quite high. This is to be expected to the natural correlation that we have between furniture and dimensions. Furthermore, VIF has a VIF of 6.6, which is to be noted but also expected since it is derived from depth, height, and width. Even if we have some high VIF values, our R-squared is still high and therefore our predictive performance. That is because regularization methods such as RIdge and Lasso are meant to handle correlated predictors in an effective manner. To conclude, multicollinearity affects our interpretation about coefficients but not our predictive accuracy.
+
+## 3.6 Evaluate on Test Set
+
+```{r}
+# Make predictions on test set
+pred_lm <- predict(model_lm, newdata = test_regression)
+pred_ridge <- predict(model_ridge, newdata = test_regression)
+pred_lasso <- predict(model_lasso, newdata = test_regression)
+pred_elastic <- predict(model_elastic, newdata = test_regression)
+```
+
+```{r}
+# Function to calculate metrics
+calc_metrics <- function(actual, predicted) {
+  data.frame(
+    RMSE = sqrt(mean((actual - predicted)^2)),
+    MAE = mean(abs(actual - predicted)),
+    R2 = cor(actual, predicted)^2
+  )
+}
+
+# Calculate metrics for each model
+test_results <- rbind(
+  LinearRegression = calc_metrics(test_regression$log_price, pred_lm),
+  Ridge = calc_metrics(test_regression$log_price, pred_ridge),
+  Lasso = calc_metrics(test_regression$log_price, pred_lasso),
+  ElasticNet = calc_metrics(test_regression$log_price, pred_elastic)
+)
+
+test_results
+```
+
+As on the train set, on the test set, it is Lasso who is achieving the best performance (RMSE = 0.736, R-squared = 0.742). Right after there is Elastic Net (RMSE = 0.737, R-squared = 0.741). The worst performer is Ridge (RMSE = 0.758, R-squared = 0.728). However, not by a massive amount. The similarity between train and test CV performance tells us that the model generalizes quite well. Our best model explains around 74% of the variance in in log(price).
+
+## 3.7 Visualize Predictions vs Actual
+
+```{r}
+# Using the best performing model -> aka Lasso
+best_predictions <- pred_lasso
+
+# Predicted vs Actual plot
+ggplot(data = NULL, aes(x = test_regression$log_price, y = best_predictions)) +
+  geom_point(alpha = 0.5, color = "#0057AD") +
+  geom_abline(intercept = 0, slope = 1, color = "#FBDA0C", linewidth = 1) +
+  labs(
+    title = "Predicted vs Actual Log(Price)",
+    x = "Actual Log(Price)",
+    y = "Predicted Log(Price)"
+  ) +
+  theme_minimal()
+
+# Residuals plot
+residuals <- test_regression$log_price - best_predictions
+
+ggplot(data = NULL, aes(x = best_predictions, y = residuals)) +
+  geom_point(alpha = 0.5, color = "#0057AD") +
+  geom_hline(yintercept = 0, color = "#FBDA0C", linewidth = 1) +
+  labs(
+    title = "Residuals vs Predicted Values",
+    x = "Predicted Log(Price)",
+    y = "Residuals"
+  ) +
+  theme_minimal()
+```
+
+The Predicted vs Actual plot shows us that the points are following the diagonal line which tells us that it is a good prediction. Furthermore, the residuals plot is not showing a clear pattern and it seems like the points are quite scattered around zero, confirming thta the model assumptions are more or less met.
+
+## 3.8 Interpret Results
+
+Which variables matter most? According to Lasso:
+
+```{r}
+lasso_importance <- lasso_coef_df |> 
+  filter(variable != "(Intercept)", coefficient != 0) |> 
+  mutate(abs_coef = abs(coefficient)) |> 
+  arrange(desc(abs_coef))
+
+lasso_importance
+```
+
+The Lasso coefficients tell us which features are the best at predicting the price of IKEA's furniture pieces. Given that we have used log(price) as our target variable and we have gone through the process of standardizing our predictors, we can interpret the coefficient by comparing them to each other by importance.
+
+We can see from the table above that it is the dimensions of the furniture the best predictor of price. We have Width (+0.98) as our strongest predictor followed by Height (+0.76) and Depth (+0.71) while we have Volume with a negative coefficient (-0.73). We have already talked in Section 3.4 why that is under the original train set: the model used volume as a correction term. That is because the individual dimensions are saying bigger in each direction = more expensive but volume is counter effecting that because furniture with more "empty space" tend to be cheaper than solid furniture from similar size.
+
+About categories we have all of them compared to the baseline one: Bar Furniture. They are all quite marginal as coefficients predicting for a more expensive furniture as we have the highest being Tables & desks with a +0.09. About less expensive instead we have a wider range with Bookcases & shelving units (-0.26) and Room dividers (-0.02). Noticeable is also TV & media furniture (-0.14) and Outdoor furniture (-0.09).
+
+The fact that the largest category effect is Bookcases & shelving units with a negative coefficient of -0.26 can result quite surprising but that makes sense once you put it in the view that we are indeed controlling for size. This likely means that they are simpler construction with cheaper materials compared to the other furniture pieces.
+
+The other features are not phenomenal predictors: is_ikea_designer (-0.03), sellable_online (+0.03), and other_colors (+0.03).
+
+To conclude, Lasso dropped only one variable: categoryChairs. This means that Chairs have essentially the same price as the reference category (Bar furniture) after we controlled for other factors. All the other predictors were kept, telling us that they each contribute in some way to our prediction
+
+## 3.9 Regression Summary
+
+### Overall Model Performance Overview
+
+We have trained and carried out 4 different regression models and they all more or less behaved and performed the same. R-squared \~ 0.74 and RMSE \~ 0.75. There were sone minor differences between regularized and non-regularized models telling us that overfitting is not a concern and that our selected features are most likely genuinely predictive.
+
+### Best Model
+
+Lasso regression was seemingly the best test set, with a performance of RMSE = 0.736 and R-squared = 0.742. Elastic Net was a close second. Ridge was the worst. This tells us that some feature selection (Lasso) is probably the best for this dataset. That said, the Lasso model kept 22 out of 23 predictors, dropping only categoryChairs.
+
+### Findings
+
+1.  Furniture dimensions are the most important predictors of price. Among categories, Bookcases & shelving units and TV & media furniture are significantly cheaper than the reference category, while not many other categories are significntly more expensive than the reference one. The designer variable shows that IKEA in-house designs are slightly cheaper than external designer products but not by much: -0.033
+2.  Lasso performs the best on the test set. However, all the models achieve more or less the same results. There is good generalization between cross-validation and test set performance. Regularization provides a very small improvement over the standard linear regression.
+
+### Limitations:
+
+Our best performing model explains around 74% of the variance in log(price). While this is not bad at all, there is a remaining 26% that is not captured by our dataset.
+
+We do not have such things as material quality which is probably the greatest explainer of price. If a table is made of solid wood, particle board, metal, or plastic will strongly dictate the price that this table has. We do not have the number of hours that it takes to produce these furniture pieces. Some are built in mass and by a machine, some may have some adjustments that are done by hand by craftsmen. Some products may be positioned as premium regardless of size. Design features such as how aesthetically pleasing an object is or if it is ergonomic for example may have an impact on price.
+
+If we had such information, our model will most likely have a better prediction power in capturing the variance in log(price).
+
+### About multicollinearity
+
+Let me touch upon the subject of multicollinarity once again. Our VIF analysis shows us moderate to high multicollinearity among some predictors as we have discussed in section 3.5. However, the little improvement from our regularization processes over the classic linear regression shows that the features we have selected are predictive rather than just randomly capturing noise, and that overfitting is not a concern for this dataset. While multicollinearity exists between the dimensional variables (depth, height, width) and volume, making the coefficients a bit harder to interpret, this does not negatively disrupts our predictive performance. In addition, our regularized models, especially Lasso, handle this as we can see with our R-squared of 0.74 in the test set.
+
+# 4 — Model 2: Identifying Discounted Products
+
+## 4.1 Check dataset
+
+```{r}
+# Verify our classification dataset
+colnames(train_classification)
+str(train_classification)
+```
+
+```{r}
+# Check class distribution in training set
+table(train_classification$is_discounted)
+prop.table(table(train_classification$is_discounted))
+```
+
+Our target variable is is_discounted and our predictors are: category (dummies), price, sellable_online, other_colors, depth, height, width, is_ikea_designer, and volume. As we saw in the EDA, there is a clear imbalance of products that are discounted (\~18%) and those who aren't (\~82%) This imbalance will be important to remember when we evaluate our model performance.
+
+## 4.2 Cross-Validation Setup for Classification
+
+```{r}
+ctrl_class <- trainControl(
+  method = "cv",
+  number = 10,
+  classProbs = TRUE,              # Need probabilities for ROC
+  summaryFunction = twoClassSummary # Gives ROC, Sensitivity, Specificity
+)
+```
+
+We use 10-fold cross-validation with classification-specific settings. classProbs = TRUE allows us to use probability predictions that needed for ROC analysis, and twoClassSummary allows us to use AUC-ROC, sensitivity, and specificity as evaluation metrics instead of just accuracy.
+
+## 4.3 Define Lambda Grid
+
+```{r}
+# Grid of lambda values to search over
+lambda_grid <- 10^seq(-3, 1, length = 100)
+```
+
+## 4.4 Train Models
+
+### Model 1: Logistic Regression (Baseline)
+
+```{r}
+model_logistic <- train(
+  is_discounted ~ .,
+  data = train_classification,
+  method = "glm",
+  family = "binomial",
+  trControl = ctrl_class,
+  preProcess = c("center", "scale"),
+  metric = "ROC"
+)
+
+model_logistic
+```
+
+```{r}
+# View coefficients
+summary(model_logistic$finalModel)
+```
+
+The baseline logistic regression gives us our starting point. We will apply regularization and see how that affects our model performance and estimates.
+
+### Model 2: Ridge Logistic Regression (α = 0)
+
+```{r}
+model_ridge_class <- train(
+  is_discounted ~ .,
+  data = train_classification,
+  method = "glmnet",
+  family = "binomial",
+  trControl = ctrl_class,
+  preProcess = c("center", "scale"),
+  tuneGrid = expand.grid(alpha = 0, lambda = lambda_grid),
+  metric = "ROC"
+)
+
+model_ridge_class
+```
+
+```{r}
+# Best lambda for Ridge
+model_ridge_class$bestTune
+```
+
+```{r}
+# Plot ROC vs Lambda
+plot(model_ridge_class, xTrans = log)
+```
+
+The plot whows us that ROC (AUC) decreases as lambda increases. The best performance we get is at around AUC 0.678 and it occurs at a small lambda value (log(λ) \< -5). Performance worsens as more and more regularization is applied. The optimal lambda as we can see from the code above is at 0.0064, telling us that minimal shrinage is needed. Matter of fact, when we compare it to the regression case, we can see that here the decline is much more gradual and never really takes off, suggesting that regularization provides a limited benefit.
+
+### Model 3: Lasso Logistic Regression (α = 1)
+
+```{r}
+model_lasso_class <- train(
+  is_discounted ~ .,
+  data = train_classification,
+  method = "glmnet",
+  family = "binomial",
+  trControl = ctrl_class,
+  preProcess = c("center", "scale"),
+  tuneGrid = expand.grid(alpha = 1, lambda = lambda_grid),
+  metric = "ROC"
+)
+
+model_lasso_class
+```
+
+```{r}
+# Best lambda for Lasso
+model_lasso_class$bestTune
+```
+
+```{r}
+# Plot ROC vs Lambda
+plot(model_lasso_class, xTrans = log)
+```
+
+The Lasso plot shows us a much more dramatic picture than the one we saw with RIdge. ROC (AUC) remains stable at around the same point as for Ridge (0.678) for small values lambda until log(λ) around -4 and then at -3 it drastically drops and it plateaus at 0.5, which is the equivalent to random guessing, leaving the model with very limited predictive power. Matter of fact, it seems that aggressive feature selection hurts classification performance for this dataset. Something that is re-inforced by the code above that tells us that the optimal lambda is 0.001, which is the smallest in our grid.
+
+```{r}
+# Lasso coefficients at best lambda
+lasso_coef_class <- coef(model_lasso_class$finalModel, s = model_lasso_class$bestTune$lambda)
+lasso_coef_class
+```
+
+```{r}
+# Extract non-zero Lasso coefficients
+lasso_coef_class_df <- as.data.frame(as.matrix(lasso_coef_class))
+lasso_coef_class_df$variable <- rownames(lasso_coef_class_df)
+colnames(lasso_coef_class_df)[1] <- "coefficient"
+
+# Non-zero coefficients (selected features)
+lasso_coef_class_df |> 
+  filter(coefficient != 0) |> 
+  arrange(desc(abs(coefficient)))
+```
+
+Lasso dropped only one variable (categoryCafé furniture), and it kept all the other 23 predictors for classification. Of interest we can note that similarly to the regression model, dimensions are strong predictors: width (+0.47), height (+0.29), and depth (+0.19). Volume acts like a correction term here as well. Higher-priced items seem less likely to be discounted (-0.15). Same happens with IKEA designs pieces (-0.20).
+
+## 4.5 Compare Models (Cross-Validation Results)
+
+```{r}
+# Collect all models
+models_class <- list(
+  Logistic = model_logistic,
+  Ridge = model_ridge_class,
+  Lasso = model_lasso_class
+)
+
+# Compare using resamples
+resamples_class <- resamples(models_class)
+summary(resamples_class)
+```
+
+ALl three models score a very similar ROC-AUC scores at around 0.68 in the mean but with Lasso having a peak that is significantly higher than the other two. However, these minute differences in the mean suggest us that regularization does not improbe all that much peformance in this dataset.
+
+A very clear pattern emerges when we look at sensitivity and specificity. All of the models achieve very high sensitivity \> 99.5 at their mean but very low specificity between 3% and 5% for all three of them. This means the models are great at pointing out non-discounted products, which is the majority, and they struggle a lot to identify furniture pieces that are indeed discounted. This is probably due to the imbalance in the dataset we were talking about before.
+
+We can also see this with the visualizations that we have produced about this:
+
+```{r}
+# Visual comparison - ROC (AUC)
+bwplot(resamples_class, metric = "ROC")
+```
+
+All three perform quite similarly with a median at around 0.67-0.69. Logistic regression shows slightly higher median, while Lasso exhibits the widest variance across folds. All models perform substantially better than random guessing (AUC = 0.5)
+
+```{r}
+# Visual comparison - Sensitivity
+bwplot(resamples_class, metric = "Sens")
+```
+
+Same goes for sensitivity.
+
+```{r}
+# Visual comparison - Specificity
+bwplot(resamples_class, metric = "Spec")
+```
+
+Specificity is really low for all models (3-5%).Logistic regression has the highest median and the widest range but still these values are concerningly low.
+
+## 4.6 Evaluate on Test Set
+
+```{r}
+# Make probability predictions on test set
+prob_logistic <- predict(model_logistic, newdata = test_classification, type = "prob")[, "Yes"]
+prob_ridge <- predict(model_ridge_class, newdata = test_classification, type = "prob")[, "Yes"]
+prob_lasso <- predict(model_lasso_class, newdata = test_classification, type = "prob")[, "Yes"]
+```
+
+```{r}
+# Calculate AUC for each model
+auc_logistic <- roc(test_classification$is_discounted, prob_logistic, levels = c("No", "Yes"))$auc
+auc_ridge <- roc(test_classification$is_discounted, prob_ridge, levels = c("No", "Yes"))$auc
+auc_lasso <- roc(test_classification$is_discounted, prob_lasso, levels = c("No", "Yes"))$auc
+
+# Create results dataframe
+test_results_class <- data.frame(
+  Model = c("Logistic", "Ridge", "Lasso"),
+  AUC = c(auc_logistic, auc_ridge, auc_lasso)
+)
+
+test_results_class
+```
+
+On the test set, our AUC slightly improves and we have Logistic regression achieving the best performance (AUC = 0.709) tied with Lasso (0.709), they are both above Ridge that is slightly behind at (0.705). However, since the Lasso plot in section 4.4 showed aggressive feature selection that hurts performance: AUC drops to 0.5 at higher lambda values. Ridge also does not provide much improvement over the baseline. Therefore, Standard Logistic regression seems like the optimal choice. It is simpler, it does not require any hyperparameter tuning, and it performs just as well. This goes hand in hand with the fact that the classification challenge seems more like a data limitation rather than overfitting problems.
+
+## 4.7 ROC Curves
+
+```{r}
+# Create ROC objects for plotting
+roc_logistic <- roc(test_classification$is_discounted, prob_logistic, levels = c("No", "Yes"))
+roc_ridge <- roc(test_classification$is_discounted, prob_ridge, levels = c("No", "Yes"))
+roc_lasso <- roc(test_classification$is_discounted, prob_lasso, levels = c("No", "Yes"))
+
+# Plot ROC curves
+plot(roc_logistic, col = "#0057AD", main = "ROC Curves Comparison")
+plot(roc_ridge, col = "#FBDA0C", add = TRUE)
+plot(roc_lasso, col = "red", add = TRUE)
+legend("bottomright", 
+       legend = c(
+         paste("Logistic (AUC =", round(auc_logistic, 3), ")"),
+         paste("Ridge (AUC =", round(auc_ridge, 3), ")"),
+         paste("Lasso (AUC =", round(auc_lasso, 3), ")")
+       ),
+       col = c("#0057AD", "#FBDA0C", "red"),
+       lwd = 2)
+```
+
+The ROC curves are all basically identical, telling us that regularization does not provide real meaningful improvement. All of the curves are showing predictive ability above random chance, since they all curve to the left. The AUC values are telling us that the model can rank a random piece of furniture as a product with discount around 71% of the times.
+
+## 4.8 Confusion Matrix (Best Model: Logistic)
+
+We decided to use the Logistic model for our confusion matrix as we deemed it to be the best model we have in our hands.
+
+```{r}
+# Make class predictions using Logistic (best model)
+best_probs <- prob_logistic
+
+pred_class <- factor(ifelse(best_probs > 0.5, "Yes", "No"), levels = c("No", "Yes"))
+
+# Confusion Matrix
+confusionMatrix(pred_class, test_classification$is_discounted, positive = "Yes")
+```
+
+The confusion matrix is telling us a very interesting story about our model:
+
+We have 606 true negatives and only 2 false positives, but we also have 123 false negatives and only 7 true positives. This goes hand in hand with what we talked about before about the issues of sensitivity vs specificity.
+
+Here are all the most important key metrics:
+
+-   Accuracy: 83.06%. It seems okay but it actually is only barely better than predicting No for every product (82.4%)
+-   Sensitivity: 5.4% Very low but expected given the dataset imbalance, still better than on the train set.
+-   Specificity: 99.7% Nearly perfect at telling us which products are not discounted
+-   Balanced Accuracy: 52.5% The average of sensitivity and specificity, only barely better than random guessing (50%)
+
+The model basically predicts "Not Discounted" for almost every product. So of course it will be quite accurate, but it will actually struggle with the task of identifying for us the actual products that will be discounted. That said, we have a AUC of 0.71, which is quite acceptable and it tells us that the model have some sort of discriminative power: it gives higher changes to the pieces that are actually discounted. The issue here is the threshold at 0.5. Adjusting the threshold would increase sensitivity at the cost of specificity, but that optimization is beyond the scope of our analysis.
+
+## 4.9 Feature Importance for Classification
+
+```{r}
+# Extract coefficients from logistic regression and create a tibble
+logistic_coef_df <- as.data.frame(summary(model_logistic$finalModel)$coefficients) |>
+  tibble::rownames_to_column(var = "variable") |>
+  as_tibble() |>
+  rename(
+    coefficient = Estimate,
+    std_error = `Std. Error`,
+    z_value = `z value`,
+    p_value = `Pr(>|z|)`
+  ) |>
+  mutate(
+    significant = case_when(
+      p_value < 0.001 ~ "***",
+      p_value < 0.01 ~ "**",
+      p_value < 0.05 ~ "*",
+      p_value < 0.1 ~ ".",
+      TRUE ~ ""
+    )
+  ) |>
+  arrange(desc(abs(coefficient)))
+
+# View the tibble
+logistic_coef_df
+```
+
+Positive coefficients increase the probability of one product to be discounted, negative the opposite. Statistical significance (p \< 0.05) tell us that we can be confident the effect is real.
+
+The most interesting statistically significant predictors (p \< 0.05):
+
+| Variable | Coefficient | p-value | Interpretation |
+|------------------|------------------|------------------|-------------------|
+| **width** | +0.548 | \<0.001 | Wider products more likely discounted |
+| **volume** | -0.437 | 0.001 | Correction term |
+| **height** | +0.331 | \<0.001 | Taller products more likely discounted |
+| **Nursery furniture** | -0.336 | 0.017 | are much less likely discounted |
+| **Children's furniture** | -0.307 | 0.019 | are less likely discounted |
+| **depth** | +0.246 | 0.004 | Deeper products more likely discounted |
+| **Chests of drawers** | +0.246 | 0.007 | are more likely discounted |
+| **is_ikea_designer** | -0.212 | \<0.001 | IKEA designs less likely discounted |
+| **price** | -0.179 | 0.032 | Higher price = less likely discounted (controlling for size) |
+| **other_colors** | -0.150 | 0.009 | Products with color options less likely discounted |
+
+We can then discern that a few things about our variables:
+
+1.  Dimensional Variables: Similar to regression, dimensions are strong predictors. Bigger furniture pieces are more likely to get discounted. This is probably because they have higher absolute prices and margins, making discounts more feasible.
+
+2.  Category Effects: The category effects align perfectly with our EDA findings. For example, **Chests of drawers (+0.25, p=0.007):** showed the highest discount rate (42.4%) in our EDA, and now we confirm that it's much more likely to be discounted than the reference category. **Nursery furniture (-0.34, p=0.017) and Children's furniture (-0.31, p=0.019):** Both are significantly less likely to be discounted, matching the EDA finding that Nursery furniture had only 2.1% discount rate.
+
+3.  Other Significant Features: **is_ikea_designer (-0.21, p\<0.001):** Products designed by IKEA's in-house team are less likely to be discounted. This is probably a positioning and pricing decision. **price (-0.18, p=0.032):** is the most interesting one. According to our EDA it should be the opposite but when we control for dimensions and category, we realize larger items (captured by dimensions) drive both price and discounts.
+
+4.  Many other category dummies and sellable_online were not statistically significant.
+
+## 4.10 Classification Summary
+
+### Model Performance Overview
+
+All of the three models have done very similarly, with the est set AUC at around 0.71. We championed Logistic regression because it overall achieved the best performance (tied with Lasso) but without having to do regularization. Given that Lasso ROC vs Lambda plot showed that aggressive feature selection hurts performance (AUC dropping to 0.5 at higher lambda), and Ridge provided literally no improvement so standard logistic regression is the optimal choice for this task.
+
+### The Imbalance Challenge
+
+The finding that seems like the most important is the impact of class imbalance (82% not discounted vs. 18% discounted) on model behavior. At the default threshold (0.5), the logistic model gives us:
+
+-   Very high specificity (99.7%)
+-   Very low sensitivity (5.4%)
+-   Accuracy (83.1%) that is barely better than the baseline (82.4%)
+
+The model learned to exploit this imbalance by sending to default the majority class. However, the AUC of 0.71 indicates the model does have discriminative ability. It ranks discounted products higher, but rarely assigns probabilities above 0.5.
+
+### Key Questions Answered
+
+1.  Which features help classify products as discounted?
+
+-   The ones that are statistically significant and increase discount probability are Width (+0.55), Height (+0.33), Depth (+0.25), Chests of drawers (+0.25)
+-   \*The ones that are statistically significant and descrease discount probability are Volume (-0.44), Nursery furniture (-0.34), Children's furniture (-0.31), is_ikea_designer (-0.21), Price (-0.18), other_colors (-0.15)
+
+Our findings are aligned to our EDA observations: it seems that larger furniture items are more likely to be discounted, while certain categories (Nursery, Children's) and IKEA in-house designs are less likely to receive discounts.
+
+2.  Does regularization improve classification performance?
+
+In short: No. Here it is not like in regresttion where Lasso did outperform the other methods (although slightly). Here they all performed basically the same. Matter of fact, we even saw that extreme regularization hurt performance (section 4.4 Lasso). This is most likely due to data limitations not overfitting.
+
+### Classification is Harder than Regression with our Data
+
+The classification model (AUC = 0.71) performs worse than the regression model (R-squared = 0.74). This difference is most likely a business factor.
+
+Price is determined by what a product is. Its size, complexity and materials. Our dataset captures this fairly well (we miss materials).
+
+On the other hand, discounts are a business decision. They are highly dependent from things like inventory management, promotions, sales, and quarterly targets. These operational components are not present in our dataset. This limitation is in itself a finding. To predict business decisions we need different data, not just product attributes. We need operational data.
+
+### A Comparison between Regression and Classification
+
+| Aspect | Regression (Price) | Classification (Discount) |
+|--------------------|-----------------------|------------------------------|
+| **Best Model** | Lasso (R-squared = 0.742) | Logistic (AUC = 0.709) |
+| **Regularization Benefit** | Minimal | None |
+| **Strongest Predictors** | Width, Height, Depth, Category | Width, Height, Volume, Category |
+| **Model Quality** | Good | Moderate |
+| **Key Insight** | Dimensions and category explain price well | Discounts depend on other factors that are not in data |
+
+While both tasks identify dimensions and category as important, the specific effects differ. For example, Chests of drawers has only a small effect on price but the largest positive effect on discounts — suggesting IKEA has category-specific promotional strategies unrelated to product characteristics.
+
+### Limitations
+
+-   **The data imbalance:** We only had 18% discounted products, therefore the models are struggling to identify the minority class.
+-   **Threshold sensitivity:** The default threshold (0.5) gives us a very low sensitivity. Optimizing the threshold could have improved the models but it was beyond scope
+-   **Missing information:** As we previously discussed, we lack certain operational and business information to make a infomed model about discount decisions.
+-   **Moderate discrimination:** AUC of 0.71 is definitely better than random guessing but not very reliable for business decisions.
+
+# 5 — Conclusions
+
+## 5.1 Key Insights from Regression and Classification Models
+
+### Regression Model: Predicting Price
+
+Our regression analysis manages to succesfully explain around 74% of the variance in the furniture prices, with Lasso regularization achieving the best results in the test set: RMSE = 0.736, R-squared = 0.742. The most important predictors were dimensions, which had the strongest positive coefficients after standardization. This goes hand in hand with the intuition that larger furniture require more material and that dictates if a price is higher or lower. However, it does not explain everything as materials differ one to another and some are more expensive (premiium wood) while others naturally cheaper (particle board).  
+
+Among categories, Bookcases & shelving units and TV & media furniture were way cheaper than the reference category (Bar furniture), while Tables & desks was the first in line as the more category that drove price the most but not by. much (0.09). The is_ikea_designer variable tols us that IKEA's in-house designs are a bit cheaper than other designs, but the difference is not huge (-0.03). Something to note is that while we still chose Lasso, all the 3 regularization models performed quite similarly and in fact Lasso only dropped one single variable (categoryChairs). This indicates that our set captures real predictive signal rather than noise, and overfitting is not a concern.
+
+### Classification Model: Identifying Discounts
+
+The classification model task was definitely much harder and strenous than price prediction. Our best model (Logistic regression) achieved an AUC of 0.709, indicating acceptable but not strong discrimination ability. The imbalance in products that were disocounted and products that were not had the result of creating severe difficulties with our model achieving only 5.4% sensitivity while maintaining a 99.67% specificity in the confusion matrix of the test set        
+
+What does this mean in practical terms? That the model as a default is quite accurate (83.06%) but actually provides us with very little business value. The super low sensitivity means that we miss out on most of the actual discounts, making the model most likely unsuitable for real world use without a different dataset, threshold adjustment or without resampling techniques. Regularization offered us no improvement whatsoever over logistic regression and our models all had identical AUC values.
+
+## 5.2 Differences in What Drives Price vs. What Drives Discounts
+
+However, there are still some very interesting insights into our models. It is important to compare what drives price versus discounts: they operate through different mechanisms.
+
+Price is primarily driven by tangible characteristics such as, size (width, height, depth), category, and volume. The predictability of price (R-squared = 0.74) is a symptom of the fact that these physical attributes are stable and directly observable. However, the room for improvement (the other 26%) is directly correlated to our lack of knowledge regarding working hours of each product and most importantly what materials compose these furniture pieces.
+
+On the other hand, discounts are driven much more by business and operational decisions. If categories are still important, physical dimensions matter much less. While price coefficient shows us that it has some predictive power for discounts the overall moderate performance of our model (AUC = 0.71) suggests us that discounts depend on other factors taht we cannot observe in our dataset. For example, how is it possible that the category Chests of drawers has only a small negative effect on price but the largest positive effect on discount probability? This goes to show that IKEA most likely has category-specific promotional strategies unrelated to product size, cost or characteristics.
+
+## 5.3 Strengths and Weaknesses of Our Models
+
+### Strengths
+
+**Robust Methodology**: We went through all the proper steps for machine learning workflow: well executed EDA, proper train/test splitting with stratification, cross-validation, and comparison of multiple models.
+**Feature Engineering**: We created derived variables such as volume is_ikea_designer (using str_detect to capture all IKEA of Sweden collaborations), log-transformation of price. We transformed category into a factor. All of these these created or transformed variables improved model interpretability and performance, all while reducing its complexity.
+**Model Selection**: We tested different types of regularization approaches (Ridge, Lasso, Elastic Net) alongside baseline models. This allowed us to thoroughly examine whether complexity was warranted. We found out that the simpler models performed quite similarly to the penalized ones, which is in itself a finding.
+**Interpretability**: We gave priority to why models made these prediction, not just a self-pat on how well they have performed. The coefficient analysis showed us some insights about what drives price.
+**Honest Assessment**: We acknowledged limitations rather than overstating model performance, particularly for the classification task.
+
+### Weaknesses
+
+**Class Imbalance Handling**: Our classification model did not address the imbalance by resampling, this gave us models with acceptable AUC scores but low practical utility. 
+**Threshold Optimization**: We used the default 0.5 classification threshold, which is not the best for imbalanced datasets, lowering it could help with sensitivity. However, we believe that it is most likely that we need more data (or better data) rather than trying to stubbornly fixate on this.
+**Limited Feature Set**: Our models performed okay but they leave significant variance unexplained: 26% for variance in price and 29% in discount probabilities.
+**Multicollinearity**: While regularization handled the correlation between dimensions and volume effectively, it makes precise attribution of individual effects difficult. For instance, we cannot confidently say "a 1cm increase in width increases price by X" when width, height, depth, and volume are interrelated.
+
+## 5.4 What Additional Data / Techniques Could Improve Prediction?
+
+To improve both models, additional data would be crucial.
+
+For Price prediction (to explain the remaining 26% variance):
+
+Material information, origin of said materials, production complexity (number of components, manufacturing technique, etc.), brand positioning (premium lines vs budget-friendly), supplier, manufacturing location, design features, and others.
+
+For Discount Prediction (to explain the 29% unexplained discrimination):
+
+Inventory, temporal data, sales history and other metrics (return rates, customer satisfaction, etc.), competition for each product from different firms, promotional calendar (we only have a snapshot in time, not a time series), product age, and others.
+
+About different techniques, as we discussed before we could try with resampling or lowering the threshold. In addition, we could perhaps play more with some of our variables and with some we did and we dropped the idea. One possible idea would be to use log of volume and try to see if it would help with multicollinearity or the overall model. We can try with the dimensions and without the dimensions to see the difference. Volume alone without the single sizes was not a viable strategy as it returned a very low R-squared. However, as we noted before the fact that price is more predictable than discounts tell us that this dataset is not comprehensive enough and no amount of feature engineering on product attributes alone will fully capture price and discount patterns. We need material and business operational data.
+
+## 5.5 Final Reflection
+
+This assignment proved that not all the prediction tasks can be fully carried out with promising results, not even with strong methodology. We carrid out a strong performance predicting price (R-squared = 0.74) using just physical and categorical features, but struggled with discounts (AUC = 0.71) despite the same rigorous approach. This shows us an important part of data science: model performance is materially linked by the information at our disposal. When the target variable depends heavily on unobserved factors, even sophisticated models will struggle. The similar performance of regularized and non-regularized models in both tasks suggests our feature set, while limited, contains genuine signal without excessive noise. Future work should prioritize data collection over algorithmic complexity. Only then we will be able to have models that will be able to correctly predict price variance and discount unexplained discrimination.
